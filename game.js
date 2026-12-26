@@ -723,7 +723,7 @@
     write(String(s.score), 13, 54, '700 31px ' + DISPLAY, C.textHigh, 'left');
     write('TIME', FW - 14, 25, '600 10px ' + BODY, C.textDim, 'right');
     write(clock(seconds), FW - 13, 52, '700 25px ' + DISPLAY, color, 'right');
-    write('COURSE ' + courseNo + '  ·  WAVE ' + (s.waveIndex + 1), FW / 2, 25, '600 10px ' + BODY, C.textFaint, 'center');
+    write((watching ? 'PLAYED BACK' : scored ? 'SCORED TRY' : 'COURSE ' + courseNo) + '  ·  WAVE ' + (s.waveIndex + 1), FW / 2, 25, '600 10px ' + BODY, C.textFaint, 'center');
   }
 
   /** The strip under the floor: what the capsules gave, and how long it lasts. */
@@ -785,14 +785,14 @@
       ctx.lineWidth = 5;
       ctx.strokeRect(2.5, 2.5, FW - 5, FLOOR - 5);
     }
-    if (s && mode !== 'start' && mode !== 'result') drawHud(s);
+    if (s && (watching || (mode !== 'start' && mode !== 'result'))) drawHud(s);
     drawStrip(s, mode === 'start');
     if (mode === 'run' && runsStarted <= 2 && s && s.step < 230) {
       ctx.globalAlpha = Math.max(0, Math.min(1, s.step / 20, (230 - s.step) / 40)) * 0.9;
       write(coarse ? 'DRAG ANYWHERE TO MOVE' : 'MOVE THE MOUSE, OR USE THE ARROW KEYS', FW / 2, FLOOR - 64, '600 11px ' + BODY, C.textBody, 'center', 'middle');
       ctx.globalAlpha = 1;
     }
-    if (fx.toast && mode !== 'start') {
+    if (fx.toast && (watching || mode !== 'start')) {
       var t = fx.toast;
       ctx.globalAlpha = Math.max(0, Math.min(1, t.age / 8, (t.max - t.age) / 24));
       write(t.str, FW / 2, 132, '700 26px ' + DISPLAY, t.color, 'center', 'middle');
@@ -840,6 +840,9 @@
   // A run
 
   var mode = 'start';
+  // Somebody's run, played back for whoever is looking (the operator's page
+  // gives the page a run in its address): no cards, no server, no sound.
+  var watching = false;
   var run = null;
   var course = null;
   var moves = null;
@@ -979,7 +982,7 @@
         steps += 1;
       }
     } else if (mode === 'start') {
-      if (!reduced) {
+      if (!reduced || watching) {
         acc += dt;
         while (acc >= STEP_MS) {
           if (steps === 3) { acc = 0; break; }
@@ -1150,6 +1153,38 @@
     note.hidden = !text;
   }
 
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /** "Dec 25" from the server's name for a day, or from a moment. */
+  function dayName(day) {
+    var parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day));
+    return parts ? MONTHS[Number(parts[2]) - 1] + ' ' + Number(parts[3]) : String(day);
+  }
+  function dateName(ms) {
+    var d = new Date(ms);
+    return MONTHS[d.getMonth()] + ' ' + d.getDate();
+  }
+
+  /** A prize of the player's own: what became of the newest one, and the way to claim it. */
+  function showWon(you) {
+    var prize = you && you.prizes && you.prizes.length ? you.prizes[0] : null;
+    var box = $('won');
+    // An old story is not told for ever: a prize that is settled is shown for two weeks.
+    var settled = prize && (prize.status === 'paid' || prize.status === 'rejected' || prize.status === 'lapsed');
+    if (!prize || (settled && day.now - prize.claimBy > 7 * 24 * 60 * 60 * 1000)) { box.hidden = true; startCard.classList.remove('has-won'); return; }
+    startCard.classList.add('has-won');
+    var what = money(prize.cents) + ' for ' + dayName(prize.day);
+    var open = prize.status === 'review' || prize.status === 'approved';
+    var text = prize.status === 'paid' ? 'Your ' + what + ' was paid.'
+      : prize.status === 'rejected' ? 'Your prize for ' + dayName(prize.day) + ' was not approved.'
+      : prize.status === 'lapsed' ? 'Your prize for ' + dayName(prize.day) + ' was not claimed in time.'
+      : !you.claimOnFile ? 'You won ' + what + '. Claim it by ' + dateName(prize.claimBy) + '.'
+      : prize.status === 'approved' ? 'You won ' + what + '. It is approved and is paid by PayPal.'
+      : 'You won ' + what + '. It is being reviewed.';
+    $('won-text').textContent = text;
+    $('claim-open').hidden = !(open && !you.claimOnFile);
+    box.hidden = false;
+  }
+
   /** The start card's strip: the prize, when the day closes, your place, and the button. */
   function showDay() {
     var on = !!(API && day);
@@ -1159,7 +1194,14 @@
     var play = $('play');
     play.textContent = on ? 'Practice' : 'Play';
     play.className = on ? 'quiet' : 'primary';
-    if (!on) { setNote(''); return; }
+    if (!on) { setNote(''); $('won').hidden = true; startCard.classList.remove('has-won'); $('ad').hidden = true; $('today-rules').hidden = true; return; }
+    showWon(day.you || null);
+    // Who a prize is for, and the Rules, under every mention of a prize.
+    var who = day.prizesFor || { minimumAge: 18, notInStates: [] };
+    $('today-who').textContent = 'Prizes are for US residents ' + who.minimumAge + ' or over'
+      + (who.notInStates.length ? ', not in ' + who.notInStates.join(', ') : '') + '. No purchase is needed.';
+    if (day.rulesUrl) { $('rules-link').href = day.rulesUrl; $('claim-rules-link').href = day.rulesUrl; }
+    $('today-rules').hidden = false;
     $('today-prize').textContent = money(day.prizeCents);
     $('today-closes').textContent = closesIn(day.closesAt - day.now);
     var you = day.you || null;
@@ -1172,8 +1214,15 @@
     var button = $('scored');
     button.disabled = asking || stale || left < 1;
     button.textContent = left < 1 ? 'No tries left today' : 'Scored try';
+    // An ad for one more try: only inside the phone apps, only where the server has ads on.
+    var canAd = !!(day.ads && day.ads.on && window.ReactNativeWebView && !stale && left < 1 && (!you || you.adsWatched < day.ads.mostADay));
+    var adButton = $('ad');
+    adButton.hidden = !canAd;
+    adButton.disabled = asking;
+    button.hidden = canAd;
     var rule = (day.freeTriesADay === 1 ? 'One scored try' : day.freeTriesADay + ' scored tries') + ' a day, on a course nobody has seen. It cannot be paused.';
     if (stale) setNote('Update the game to play for the prize.');
+    else if (canAd) setNote('Today\'s scored ' + (day.freeTriesADay === 1 ? 'try is' : 'tries are') + ' used. An ad gives one more.');
     else if (left < 1) setNote('Today\'s scored ' + (day.freeTriesADay === 1 ? 'try is' : 'tries are') + ' used. Practice as much as you like.');
     else if (you && you.canWin === false) setNote(rule + ' Prizes are paid in the phone apps; here your score still goes on the board.');
     else setNote(rule);
@@ -1301,11 +1350,118 @@
     showBoard();
   }
 
+  // --- An ad for one more try (inside the phone apps only) -------------------
+  // The page asks the server for a one-time authorization and hands it to the
+  // app, which shows the ad. Google tells the server when the ad was watched;
+  // the page only waits and looks. On a developer's computer the server may
+  // be set to take the phone's word instead.
+  var adWaiting = null;
+
+  function adOver(text) {
+    if (adWaiting) { clearTimeout(adWaiting.timer); adWaiting = null; }
+    asking = false;
+    refreshDay(function () { if (text) setNote(text); });
+  }
+
+  function lookForTheTry(lookAgain) {
+    refreshDay(function () {
+      if (day && day.you && day.you.triesLeft > 0) { adOver(''); return; }
+      if (lookAgain < 1) { adOver('The ad has not been counted yet. Look again in a minute.'); return; }
+      setNote('Counting your ad…');
+      setTimeout(function () { lookForTheTry(lookAgain - 1); }, 1500);
+    });
+  }
+
+  // The app calls this when its ad is over: 'earned', 'closed' or 'failed'.
+  window.SkillfallAd = function (how) {
+    if (!adWaiting) return;
+    var customData = adWaiting.customData;
+    clearTimeout(adWaiting.timer);
+    adWaiting = null;
+    if (how !== 'earned') { adOver(how === 'closed' ? 'The ad was closed before it finished.' : 'No ad could be shown just now.'); return; }
+    if (day && day.ads && day.ads.onThePhonesWord) {
+      ask('POST', '/api/ads/done', { customData: customData }, function () { lookForTheTry(2); });
+    } else {
+      lookForTheTry(8);
+    }
+  };
+
+  function watchAd() {
+    if (!API || !day || asking) return;
+    asking = true;
+    showDay();
+    setNote('Getting an ad…');
+    withPlayer(function (known) {
+      if (!known) { adOver('The server could not be reached.'); return; }
+      ask('POST', '/api/ads/intents', null, function (status, json) {
+        if (status !== 201 || !json) { adOver(json && json.message ? json.message : 'The server could not be reached.'); return; }
+        adWaiting = { customData: json.customData, timer: setTimeout(function () { adOver('No ad could be shown just now.'); }, 120000) };
+        if (!tellApp({ type: 'ad', customData: json.customData, userId: json.userId })) adOver('Ads are in the phone apps.');
+      });
+    });
+  }
+
+  // --- The claim --------------------------------------------------------------
+  var claimCard = $('claim');
+
+  function openClaim() {
+    var prize = day && day.you && day.you.prizes ? day.you.prizes[0] : null;
+    if (!prize) return;
+    ask('GET', '/api/claim', null, function (status, json) {
+      if (status !== 200 || !json) { setNote('The server could not be reached.'); return; }
+      var states = $('claim-state');
+      states.textContent = '';
+      var first = document.createElement('option');
+      first.value = '';
+      first.textContent = 'Choose';
+      states.appendChild(first);
+      for (var i = 0; i < json.states.length; i++) {
+        var option = document.createElement('option');
+        option.value = json.states[i].code;
+        option.textContent = json.states[i].name;
+        states.appendChild(option);
+      }
+      $('claim-title').textContent = money(prize.cents);
+      $('claim-adult-text').textContent = 'I am ' + json.minimumAge + ' or over.';
+      $('claim-note').textContent = '';
+      startCard.hidden = true;
+      claimCard.hidden = false;
+    });
+  }
+
+  function closeClaim() {
+    claimCard.hidden = true;
+    startCard.hidden = false;
+    refreshDay();
+  }
+
+  $('claim-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var send = $('claim-send');
+    send.disabled = true;
+    ask('POST', '/api/claim', {
+      name: $('claim-name').value,
+      email: $('claim-email').value,
+      state: $('claim-state').value,
+      adult: $('claim-adult').checked,
+      rules: $('claim-rules').checked,
+    }, function (status, json) {
+      send.disabled = false;
+      if (status === 200) { closeClaim(); return; }
+      $('claim-note').textContent = json && json.message ? json.message : 'The server could not be reached. Try again.';
+    });
+  });
+  $('claim-form').addEventListener('input', function () { $('claim-note').textContent = ''; });
+  $('claim-cancel').addEventListener('click', closeClaim);
+  $('claim-open').addEventListener('click', openClaim);
+  $('ad').addEventListener('click', watchAd);
+
   function backToStart() {
     counting = null;
     scored = null;
     mode = 'start';
     resultCard.hidden = true;
+    claimCard.hidden = true;
     startCard.hidden = false;
     $('start-course').textContent = 'Course ' + courseNo;
     startDemo();
@@ -1361,11 +1517,18 @@
     muted = load('muted') === '1';
     setSound();
     $('start-course').textContent = 'Course ' + courseNo;
+    var given = /^#watch=([A-Za-z0-9-]{1,80})~([A-Za-z0-9_-]{1,60000})$/.exec(window.location.hash || '');
+    if (given) {
+      watching = true;
+      DEMO = { version: E.VERSION, seedName: given[1], moves: given[2] };
+      API = '';
+      startCard.hidden = true;
+    }
     showDay();
     refreshDay();
     fit();
     startDemo();
-    if (reduced && demo) {
+    if (reduced && demo && !watching) {
       // No motion asked for: show one still moment of the recorded run.
       for (var i = 0; i < 520 && !demo.over; i++) E.step(demo, demoMoves[i]);
       demo.events = [];
