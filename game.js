@@ -56,11 +56,20 @@
   // ---------------------------------------------------------------------
   // What one device remembers (a best score, the course, the sound switch)
 
+  // A browser that will keep nothing still remembers for as long as the page is open.
+  var unkept = {};
   function load(key) {
-    try { return window.localStorage.getItem('skillfall.' + key); } catch (e) { return null; }
+    var kept = null;
+    try { kept = window.localStorage.getItem('skillfall.' + key); } catch (e) { kept = null; }
+    return kept === null && Object.prototype.hasOwnProperty.call(unkept, key) ? unkept[key] : kept;
   }
   function save(key, value) {
+    unkept[key] = String(value);
     try { window.localStorage.setItem('skillfall.' + key, String(value)); } catch (e) { /* not kept, and that is fine */ }
+  }
+  function forget(key) {
+    delete unkept[key];
+    try { window.localStorage.removeItem('skillfall.' + key); } catch (e) { /* nothing to forget */ }
   }
 
   // Inside the phone app the page is shown by the app, and the app listens.
@@ -845,7 +854,7 @@
 
   function startRun() {
     startAudio();
-    course = E.makeCourse(E.seedFromString('course-' + courseNo));
+    course = E.makeCourse(E.seedFromString(scored ? scored.seed : 'course-' + courseNo));
     run = E.newRun(course);
     moves = [];
     targetX = run.cannonX;
@@ -860,7 +869,7 @@
     mode = 'run';
     startCard.hidden = true;
     resultCard.hidden = true;
-    save('course', courseNo);
+    if (!scored) save('course', courseNo);
   }
 
   function stepRun() {
@@ -900,8 +909,11 @@
       chars: sent.length,
       late: late,
       realSpeed: !wasHidden && Math.abs(late) <= Math.max(350, expected * 0.03),
-      newBest: live.score > best,
+      // A scored try is the server's to judge, and is no part of this device's own best.
+      scored: !!scored,
+      newBest: !scored && live.score > best,
     };
+    if (scored) sendMoves(scored.tryId, sent, 1);
     if (outcome.newBest) {
       best = live.score;
       save('best', best);
@@ -914,7 +926,7 @@
     var o = outcome;
     var live = o.live;
     var seconds = Math.floor(live.steps / E.STEPS_PER_SECOND);
-    $('result-how').textContent = 'Course ' + courseNo + ' · ' + (live.dead ? 'hit at ' + clock(seconds) : 'the full 90 seconds');
+    $('result-how').textContent = (o.scored ? 'Scored try' : 'Course ' + courseNo) + ' · ' + (live.dead ? 'hit at ' + clock(seconds) : 'the full 90 seconds');
     $('result-best').textContent = o.newBest ? 'Your best on this device' : best > 0 ? 'Your best on this device: ' + best : '';
     $('stat-breaks').textContent = String(live.breaks);
     $('stat-hits').textContent = String(live.hits);
@@ -939,6 +951,10 @@
     $('result-score').textContent = reduced ? String(live.score) : '0';
     mode = 'result';
     resultCard.hidden = false;
+    $('again').hidden = o.scored;
+    $('next').textContent = o.scored ? 'Practice' : 'Next course';
+    showBoard();
+    showVerdict();
     try { $('next').focus({ preventScroll: true }); } catch (e) { /* focus is a nicety */ }
   }
 
@@ -1053,6 +1069,254 @@
   }
 
   // ---------------------------------------------------------------------
+  // The day's prize: a scored try
+  //
+  // Only where this page was built with a server's address (the build writes
+  // it into the page's head). Without one, everything here stays out of the
+  // way, nothing is sent anywhere, and the game is the practice game.
+  //
+  // A scored try is on a course the server picks at that moment. The page
+  // sends back the moves, never a score: the server plays them again, and
+  // its word is the score.
+
+  var API = (function () {
+    var meta = document.querySelector('meta[name="skillfall-api"]');
+    var said = meta ? String(meta.getAttribute('content') || '') : '';
+    return /^https?:\/\/[^\s/]+$/.test(said) ? said : '';
+  })();
+  var day = null;       // the server's last word on today
+  var scored = null;    // the scored try being played: { tryId, seed }
+  var verdict = null;   // what the server said of the last scored try
+  var asking = false;
+
+  function ask(method, path, body, done) {
+    var headers = {};
+    var token = load('token');
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (body) headers['Content-Type'] = 'application/json';
+    var settled = false;
+    // No answer in eight seconds is no answer.
+    var timer = setTimeout(function () { settle(0, null); }, 8000);
+    function settle(status, json) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done(status, json);
+    }
+    try {
+      fetch(API + path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+        .then(function (res) { return res.json().then(function (json) { settle(res.status, json); }); })
+        .catch(function () { settle(0, null); });
+    } catch (e) {
+      settle(0, null);
+    }
+  }
+
+  /** The server knows a player by a token it gives out once. This device keeps it. */
+  function withPlayer(then) {
+    if (load('token')) { then(true); return; }
+    var says = window.SKILLFALL_PLATFORM;
+    ask('POST', '/api/players', { platform: says === 'ios' || says === 'android' ? says : 'web' }, function (status, json) {
+      if (status === 201 && json && json.token) {
+        save('token', json.token);
+        save('name', json.name);
+        then(true);
+      } else {
+        then(false);
+      }
+    });
+  }
+
+  function money(cents) {
+    return '$' + (cents / 100).toFixed(2);
+  }
+
+  function closesIn(ms) {
+    var minutes = Math.max(0, Math.round(ms / 60000));
+    if (minutes < 1) return 'closes any moment';
+    if (minutes < 60) return 'closes in ' + minutes + ' min';
+    return 'closes in ' + Math.floor(minutes / 60) + ' h ' + (minutes % 60) + ' min';
+  }
+
+  function ordinal(n) {
+    var tens = n % 100;
+    if (tens >= 11 && tens <= 13) return n + 'th';
+    return n + (['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  }
+
+  function setNote(text) {
+    var note = $('today-note');
+    note.textContent = text;
+    note.hidden = !text;
+  }
+
+  /** The start card's strip: the prize, when the day closes, your place, and the button. */
+  function showDay() {
+    var on = !!(API && day);
+    $('today').hidden = !on;
+    $('scored').hidden = !on;
+    $('done').hidden = !on;
+    var play = $('play');
+    play.textContent = on ? 'Practice' : 'Play';
+    play.className = on ? 'quiet' : 'primary';
+    if (!on) { setNote(''); return; }
+    $('today-prize').textContent = money(day.prizeCents);
+    $('today-closes').textContent = closesIn(day.closesAt - day.now);
+    var you = day.you || null;
+    $('today-you').textContent = you && you.best !== null
+      ? 'Your best today: ' + you.best + ' · ' + ordinal(you.rank) + ' of ' + day.players
+      : day.players === 0 ? 'Nobody has a score yet today.'
+        : day.players + (day.players === 1 ? ' player has' : ' players have') + ' a score today.';
+    var left = you ? you.triesLeft : day.freeTriesADay;
+    var stale = day.engine !== E.VERSION;
+    var button = $('scored');
+    button.disabled = asking || stale || left < 1;
+    button.textContent = left < 1 ? 'No tries left today' : 'Scored try';
+    var rule = (day.freeTriesADay === 1 ? 'One scored try' : day.freeTriesADay + ' scored tries') + ' a day, on a course nobody has seen. It cannot be paused.';
+    if (stale) setNote('Update the game to play for the prize.');
+    else if (left < 1) setNote('Today\'s scored ' + (day.freeTriesADay === 1 ? 'try is' : 'tries are') + ' used. Practice as much as you like.');
+    else if (you && you.canWin === false) setNote(rule + ' Prizes are paid in the phone apps; here your score still goes on the board.');
+    else setNote(rule);
+  }
+
+  function refreshDay(then) {
+    if (!API) return;
+    ask('GET', '/api/today', null, function (status, json) {
+      if (status === 200 && json && typeof json.prizeCents === 'number') day = json;
+      showDay();
+      if (then) then();
+    });
+  }
+
+  function startScored() {
+    if (!API || !day || asking) return;
+    startAudio(); // sound may only start from a press, and this is the press
+    asking = true;
+    showDay();
+    setNote('Getting your course…');
+    function fail(text) {
+      asking = false;
+      showDay();
+      setNote(text);
+    }
+    function go(again) {
+      withPlayer(function (known) {
+        if (!known) { fail('The server could not be reached. Practice still works.'); return; }
+        ask('POST', '/api/tries', null, function (status, json) {
+          // A token the server no longer knows: be a new player, once.
+          if (status === 401 && !again) { forget('token'); go(true); return; }
+          if (status === 201 && json && json.engine === E.VERSION) {
+            asking = false;
+            scored = { tryId: json.tryId, seed: json.seed };
+            verdict = null;
+            startRun();
+            return;
+          }
+          if (status === 409) { asking = false; refreshDay(); return; }
+          fail(status === 201 ? 'Update the game to play for the prize.' : 'The server could not be reached. Practice still works.');
+        });
+      });
+    }
+    go(false);
+  }
+
+  function sendMoves(tryId, sent, attempt) {
+    if (attempt === 1) verdict = { state: 'sending' };
+    ask('POST', '/api/tries/' + tryId + '/finish', { moves: sent }, function (status, json) {
+      if (status === 200 && json) {
+        verdict = { state: 'scored', score: json.score, rank: json.rank, players: json.players };
+      } else if (status === 0 && attempt < 3) {
+        // The network, not the server: twice more, while the server would still take the run.
+        setTimeout(function () { sendMoves(tryId, sent, attempt + 1); }, 1500);
+        return;
+      } else if (status === 409 && attempt > 1) {
+        // An earlier send got through after all. The board has the score.
+        verdict = { state: 'scored', score: null, rank: null, players: null };
+      } else if (status === 0) {
+        verdict = { state: 'lost' };
+      } else {
+        verdict = { state: 'refused', message: json && json.message ? json.message : 'The server did not take this run.' };
+      }
+      showVerdict();
+      refreshDay(showVerdict);
+    });
+  }
+
+  function showBoard() {
+    var list = $('board');
+    var lines = API && day && outcome && outcome.scored ? day.board.slice(0, 5) : [];
+    list.textContent = '';
+    for (var i = 0; i < lines.length; i++) {
+      var line = document.createElement('li');
+      if (lines[i].you) line.className = 'you';
+      var place = document.createElement('span');
+      place.textContent = String(lines[i].rank);
+      var name = document.createElement('span');
+      name.textContent = lines[i].you ? lines[i].name + ' (you)' : lines[i].name;
+      var points = document.createElement('b');
+      points.textContent = String(lines[i].score);
+      line.appendChild(place);
+      line.appendChild(name);
+      line.appendChild(points);
+      list.appendChild(line);
+    }
+    list.hidden = lines.length === 0;
+  }
+
+  /** The result card after a scored try: the server's word, where a practice run shows the page's own check. */
+  function showVerdict() {
+    if (mode !== 'result' || !outcome || !outcome.scored) return;
+    var v = verdict || { state: 'sending' };
+    var live = outcome.live;
+    var line = $('check-replay');
+    var text = $('check-replay-text');
+    var note = $('check-replay-note');
+    var place = $('result-best');
+    if (v.state === 'sending') {
+      line.className = '';
+      text.textContent = 'Sending your moves to the server…';
+      note.textContent = 'It plays them again and keeps the score it finds.';
+      place.textContent = '';
+    } else if (v.state === 'scored') {
+      var kept = v.score === null ? live.score : v.score;
+      var you = day && day.you ? day.you : null;
+      var rank = v.rank || (you ? you.rank : null);
+      var players = v.players || (day ? day.players : 0);
+      line.className = kept === live.score ? '' : 'bad';
+      text.textContent = 'Played again by the server: ' + kept + (kept === live.score ? ', the same' : ', not ' + live.score);
+      note.textContent = 'That is the score on today\'s board.';
+      if (kept !== live.score) { counting = null; $('result-score').textContent = String(kept); }
+      place.textContent = !rank ? '' : rank === 1 ? 'Leading today' + (players > 1 ? ', of ' + players : '') : ordinal(rank) + ' of ' + players + ' today';
+    } else if (v.state === 'refused') {
+      line.className = 'bad';
+      text.textContent = 'The server did not take this run';
+      note.textContent = v.message;
+      place.textContent = 'Not on the board';
+    } else {
+      line.className = 'bad';
+      text.textContent = 'The server could not be reached';
+      note.textContent = 'This try could not be sent in, and it is used.';
+      place.textContent = 'Not on the board';
+    }
+    showBoard();
+  }
+
+  function backToStart() {
+    counting = null;
+    scored = null;
+    mode = 'start';
+    resultCard.hidden = true;
+    startCard.hidden = false;
+    $('start-course').textContent = 'Course ' + courseNo;
+    startDemo();
+    refreshDay();
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && mode === 'start') refreshDay();
+  });
+
+  // ---------------------------------------------------------------------
   // Buttons
 
   function setSound() {
@@ -1061,12 +1325,19 @@
     button.setAttribute('aria-pressed', muted ? 'false' : 'true');
   }
 
-  $('play').addEventListener('click', startRun);
-  $('again').addEventListener('click', startRun);
-  $('next').addEventListener('click', function () {
-    courseNo += 1;
+  function practice() {
+    scored = null;
     startRun();
+  }
+  $('play').addEventListener('click', practice);
+  $('again').addEventListener('click', practice);
+  $('next').addEventListener('click', function () {
+    // After a scored try, "Practice" goes back to the course you were on.
+    if (!(outcome && outcome.scored)) courseNo += 1;
+    practice();
   });
+  $('scored').addEventListener('click', startScored);
+  $('done').addEventListener('click', backToStart);
   $('sound').addEventListener('click', function () {
     muted = !muted;
     save('muted', muted ? '1' : '0');
@@ -1090,6 +1361,8 @@
     muted = load('muted') === '1';
     setSound();
     $('start-course').textContent = 'Course ' + courseNo;
+    showDay();
+    refreshDay();
     fit();
     startDemo();
     if (reduced && demo) {
