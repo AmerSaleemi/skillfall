@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Skillfall</title>
+<meta name="description" content="Skillfall is a 90-second cannon game. Slide the cannon, break the numbered rocks, and stay out from under them. Every course is the same for everybody.">
+<meta name="theme-color" content="#020617">
+<link rel="canonical" href="https://amersaleemi.github.io/skillfall/">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Skillfall">
+<meta property="og:description" content="A 90-second cannon game. Every course is the same for everybody.">
+<meta property="og:url" content="https://amersaleemi.github.io/skillfall/">
+<meta property="og:image" content="https://amersaleemi.github.io/skillfall/icons/share-1200x630.png">
+<meta name="twitter:card" content="summary_large_image">
+<style id="typefaces">
+/* The two typefaces travel with the game, so it looks the same on a website and inside an app, with or without a connection. */
+@font-face { font-family: "Chakra Petch"; font-weight: 700; font-style: normal; font-display: swap; src: url("fonts/chakra-petch-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 500; font-style: normal; font-display: swap; src: url("fonts/barlow-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; font-style: normal; font-display: swap; src: url("fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+</style>
+<style>
+/* One dark world. The numbers are the game, so the numerals carry the look; everything around the
+   field stays quiet. Layout: a 9:16 field, notes beside it on a wide screen. */
+:root {
+  color-scheme: dark;
+  --bg-deep: #020617; --bg-base: #08111f; --card: rgba(15, 23, 42, 0.94);
+  --primary: #3b82f6; --primary-soft: #60a5fa; --primary-bright: #7db4ff; --primary-pale: #bfdbfe;
+  --sky: #5ac8ff; --gold: #fbbf24; --gold-bright: #ffd54a; --live: #ff4757; --live-soft: #ff6b7a; --live-vivid: #ff1744; --success: #00ff87;
+  --text-high: #f8fafc; --text-body: #cbd5e1; --text-dim: #94a3b8; --text-faint: #64748b;
+  --line: rgba(148, 163, 184, 0.2); --line-blue: rgba(96, 165, 250, 0.34);
+  --display: "Chakra Petch", "Avenir Next Condensed", "Trebuchet MS", sans-serif;
+  --body: "Barlow", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg-deep); color: var(--text-body); font: 400 15px/1.5 var(--body); -webkit-text-size-adjust: 100%; overflow: hidden; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; } h1, h2, h3 { text-wrap: balance; }
+button { font: inherit; color: inherit; } :focus-visible { outline: 2px solid var(--sky); outline-offset: 3px; }
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.app { height: 100%; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px;
+  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.play { min-width: 0; min-height: 0; height: 100%; display: grid; place-items: center; }
+.field { position: relative; container-type: inline-size; width: min(100%, 400px); aspect-ratio: 9 / 16; border-radius: 18px; overflow: hidden;
+  background: var(--bg-base); border: 1px solid var(--line-blue); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.field canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.eyebrow { font: 600 11px/1.2 var(--body); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); }
+.card { position: absolute; left: 5%; right: 5%; top: 6%; display: grid; gap: 10px; padding: 16px 16px 14px;
+  border-radius: 18px; background: var(--card); border: 1px solid var(--line-blue); box-shadow: 0 18px 50px rgba(2, 8, 23, 0.6); }
+.card[hidden] { display: none; }
+.card { max-height: 91%; overflow-y: auto; box-sizing: border-box; }
+@container (max-width: 310px) { .card { padding: 12px 12px 11px; gap: 8px; } .card .legend, .card .fine, .checks small { display: none; } }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.primary { flex: 1 1 130px; min-height: 46px; border: 1px solid var(--primary-bright); border-radius: 12px; cursor: pointer;
+  background: linear-gradient(180deg, #4b8ff8, var(--primary)); color: #fff; font: 700 17px/1 var(--display); letter-spacing: 0.06em; text-transform: uppercase;
+  box-shadow: 0 0 22px rgba(77, 159, 255, 0.45); }
+.primary:hover { filter: brightness(1.08); } .primary:active { transform: translateY(1px); }
+.quiet { min-height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--text-body); cursor: pointer; font: 500 13px/1 var(--body); }
+.quiet:hover { border-color: var(--line-blue); color: var(--text-high); }
+.fine { font-size: 12px; line-height: 1.4; color: var(--text-dim); }
+.fine a { color: var(--text-body); text-underline-offset: 2px; }
+</style>
+<div class="app">
+<main class="play">
+<div class="field" id="field">
+  <canvas id="game" role="img" aria-label="The game field: a cannon at the bottom fires at numbered rocks that bounce and split."></canvas>
+
+  <style>
+  #start h1 { font: 700 clamp(26px, 8.4vw, 34px)/1 var(--display); letter-spacing: 0.02em; text-transform: uppercase; color: var(--text-high); text-shadow: 0 0 18px rgba(77, 159, 255, 0.55); }
+  #start .lede { color: var(--text-body); font-size: 14px; line-height: 1.4; }
+  .legend { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .legend li { display: grid; justify-items: center; gap: 3px; padding: 6px 2px 5px; border: 1px solid var(--line); border-radius: 12px; font: 500 11px/1.1 var(--body); color: var(--text-dim); text-align: center; }
+  .legend svg { width: 22px; height: 22px; display: block; }
+  </style>
+  <section class="card" id="start" aria-labelledby="start-title">
+    <p class="eyebrow" id="start-course">Course 1</p>
+    <h1 id="start-title">Skillfall</h1>
+    <p class="lede">Drag to slide the cannon. It fires by itself. One touch from a rock ends the run.</p>
+    <ul class="legend" aria-label="What falls">
+      <li><svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#0f172a" stroke="#5ac8ff" stroke-width="1.6"/><path d="M6.5 7v8M11 7v8M15.5 7v8" stroke="#5ac8ff" stroke-width="2" stroke-linecap="round"/></svg>Triple shot</li>
+      <li><svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#0f172a" stroke="#ff6b7a" stroke-width="1.6"/><path d="M11 5v12" stroke="#ff6b7a" stroke-width="2.6" stroke-linecap="round"/></svg>Laser</li>
+      <li><svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#0f172a" stroke="#bfdbfe" stroke-width="1.6"/><path d="M11 5v12M5.8 8l10.4 6M16.2 8L5.8 14" stroke="#bfdbfe" stroke-width="1.7" stroke-linecap="round"/></svg>Freeze</li>
+      <li><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M11 1.5l2.3 5 5.2-2-2 5.2 5 2.3-5 2.3 2 5.2-5.2-2-2.3 5-2.3-5-5.2 2 2-5.2-5-2.3 5-2.3-2-5.2 5.2 2z" fill="rgba(255,71,87,0.2)" stroke="#ff1744" stroke-width="1.5" stroke-linejoin="round"/></svg>Mine: dodge</li>
+    </ul>
+    <div class="actions">
+      <button class="primary" id="play" type="button">Play</button>
+      <button class="quiet" id="sound" type="button" aria-pressed="true">Sound on</button>
+    </div>
+    <p class="fine">90 seconds at most. A hit is 1 point, a break 5 more. <a href="privacy.html" data-outside="1">Privacy</a></p>
+  </section>
+
+  <style>
+  #result .score { display: flex; align-items: baseline; gap: 8px; font: 700 clamp(52px, 17vw, 68px)/0.9 var(--display); color: var(--text-high); font-variant-numeric: tabular-nums; text-shadow: 0 0 26px rgba(90, 200, 255, 0.5); }
+  #result .score .unit { font: 600 13px/1 var(--body); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); text-shadow: none; }
+  #result .best { font: 600 13px/1.2 var(--body); color: var(--gold-bright); min-height: 16px; }
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .stats div { padding: 7px 8px 6px; border: 1px solid var(--line); border-radius: 12px; }
+  .stats dt { font: 500 11px/1.2 var(--body); color: var(--text-dim); }
+  .stats dd { font: 700 19px/1.2 var(--display); color: var(--text-high); font-variant-numeric: tabular-nums; }
+  .checks { list-style: none; display: grid; gap: 6px; }
+  .checks li { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 8px; font: 500 13px/1.35 var(--body); color: var(--text-high); }
+  .checks li::before { content: ""; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; background: var(--success);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0a8 8 0 100 16A8 8 0 008 0zm3.9 5.6l-4.6 5.6-3-2.9 1-1 1.9 1.8 3.6-4.4z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0a8 8 0 100 16A8 8 0 008 0zm3.9 5.6l-4.6 5.6-3-2.9 1-1 1.9 1.8 3.6-4.4z'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .checks li.bad::before { background: var(--gold);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0a8 8 0 100 16A8 8 0 008 0zM7 4h2v5H7zm0 6.5h2v2H7z'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0a8 8 0 100 16A8 8 0 008 0zM7 4h2v5H7zm0 6.5h2v2H7z'/%3E%3C/svg%3E"); }
+  .checks small { grid-column: 2; font: 400 12px/1.35 var(--body); color: var(--text-dim); }
+  </style>
+  <section class="card" id="result" aria-labelledby="result-how" aria-live="polite" hidden>
+    <p class="eyebrow" id="result-how">Course 1</p>
+    <p class="score"><span id="result-score">0</span><span class="unit">points</span></p>
+    <p class="best" id="result-best"></p>
+    <dl class="stats">
+      <div><dt>Rocks broken</dt><dd id="stat-breaks">0</dd></div>
+      <div><dt>Hits landed</dt><dd id="stat-hits">0</dd></div>
+      <div><dt>Wave reached</dt><dd id="stat-wave">1</dd></div>
+    </dl>
+    <ul class="checks" aria-label="How this score was checked">
+      <li id="check-replay"><span id="check-replay-text">Played again from your moves</span><small id="check-replay-note"></small></li>
+      <li id="check-speed"><span id="check-speed-text">Played at real speed</span><small id="check-speed-note"></small></li>
+    </ul>
+    <div class="actions">
+      <button class="primary" id="next" type="button">Next course</button>
+      <button class="quiet" id="again" type="button">This course again</button>
+    </div>
+  </section>
+</div>
+</main>
+
+<style>
+.notes { display: none; }
+@media (min-width: 900px) {
+  .app { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); align-items: center; max-width: 1010px; margin: 0 auto; }
+  .play { justify-items: end; }
+  .notes { display: grid; gap: 14px; max-height: 100%; overflow-y: auto; align-content: start; padding: 4px 4px 4px 0; }
+  .notes h2 { font: 700 26px/1.1 var(--display); text-transform: uppercase; letter-spacing: 0.02em; color: var(--text-high); }
+  .notes h3 { font: 600 12px/1.2 var(--body); letter-spacing: 0.14em; text-transform: uppercase; color: var(--sky); padding-top: 10px; border-top: 1px solid var(--line); }
+  .notes p, .notes li { font-size: 14px; line-height: 1.5; color: var(--text-body); max-width: 44ch; }
+  .notes ul { display: grid; gap: 5px; padding-left: 18px; }
+  .notes b { color: var(--text-high); font-weight: 600; }
+}
+</style>
+<aside class="notes" aria-label="How Skillfall works">
+  <p class="eyebrow">Skillfall</p>
+  <h2>Ninety seconds, one cannon</h2>
+  <p>Slide the cannon, break the rocks, and stay out from under them. Every course is the same for everybody, so two scores on a course can be compared fairly.</p>
+  <h3>How a run scores</h3>
+  <ul>
+    <li><b>A hit is 1 point. Breaking a rock is 5 more.</b> The number on a rock is the hits it still takes.</li>
+    <li>A big rock breaks in two.</li>
+    <li>Clear the field and the next wave comes early, so fast play scores more.</li>
+    <li>A capsule lies on the floor for 5 seconds. Triple shot lasts 7 seconds, the laser 5, a freeze 4.</li>
+    <li>Mines cannot be shot. A rock or a mine that touches the cannon ends the run.</li>
+  </ul>
+  <h3>How a score is checked</h3>
+  <p>The game keeps where you wanted the cannon at each sixtieth of a second, and nothing else. When the run ends it plays those moves again from the start and must arrive at the same score.</p>
+  <h3>The same course for everybody</h3>
+  <p>Course 3 drops the same rocks in the same places for every player. Nothing in a run is left to chance.</p>
+  <p class="fine">Drag, move the mouse, or use the arrow keys. <a href="privacy.html" data-outside="1">Privacy</a></p>
+</aside>
+</div>
+
+<script src="engine.js"></script>
+<script src="demo-run.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
