@@ -24,6 +24,10 @@
   var ctx = canvas.getContext('2d');
   var startCard = $('start');
   var resultCard = $('result');
+  // The Official Rules, where the page was built with them inside it.
+  var rulesCard = $('rules');
+  var rulesBody = $('rules-body');
+  var rulesInside = rulesBody.children.length > 0;
 
   // Every colour comes from the page's tokens, so the picture and the cards agree.
   var css = getComputedStyle(document.documentElement);
@@ -1194,7 +1198,13 @@
     var play = $('play');
     play.textContent = on ? 'Practice' : 'Play';
     play.className = on ? 'quiet' : 'primary';
-    if (!on) { setNote(''); $('won').hidden = true; startCard.classList.remove('has-won'); $('ad').hidden = true; $('today-rules').hidden = true; return; }
+    if (!on) {
+      setNote(''); $('won').hidden = true; startCard.classList.remove('has-won'); $('ad').hidden = true;
+      // The Rules stay to hand where the page has a prize, whether or not the server answers.
+      $('today-who').textContent = '';
+      $('today-rules').hidden = !(API && rulesInside);
+      return;
+    }
     showWon(day.you || null);
     // Who a prize is for, and the Rules, under every mention of a prize.
     var who = day.prizesFor || { minimumAge: 18, notInStates: [] };
@@ -1215,7 +1225,8 @@
     button.disabled = asking || stale || left < 1;
     button.textContent = left < 1 ? 'No tries left today' : 'Scored try';
     // An ad for one more try: only inside the phone apps, only where the server has ads on.
-    var canAd = !!(day.ads && day.ads.on && window.ReactNativeWebView && !stale && left < 1 && (!you || you.adsWatched < day.ads.mostADay));
+    // (An app built without an ad unit says so, and is not offered one.)
+    var canAd = !!(day.ads && day.ads.on && window.ReactNativeWebView && window.SKILLFALL_ADS !== false && !stale && left < 1 && (!you || you.adsWatched < day.ads.mostADay));
     var adButton = $('ad');
     adButton.hidden = !canAd;
     adButton.disabled = asking;
@@ -1456,12 +1467,37 @@
   $('claim-open').addEventListener('click', openClaim);
   $('ad').addEventListener('click', watchAd);
 
+  // --- The Official Rules, inside the page ------------------------------------
+  // They open over the first card or over the claim, and close back to it.
+  var rulesOver = null;
+
+  function openRules() {
+    if (!rulesInside || !rulesCard.hidden) return;
+    rulesOver = !claimCard.hidden ? claimCard : !startCard.hidden ? startCard : null;
+    if (!rulesOver) return;
+    rulesOver.hidden = true;
+    rulesCard.hidden = false;
+    rulesBody.scrollTop = 0;
+    try { rulesBody.focus({ preventScroll: true }); } catch (e) { /* an old browser: the card is open all the same */ }
+  }
+
+  function closeRules() {
+    if (rulesCard.hidden) return;
+    rulesCard.hidden = true;
+    if (rulesOver) rulesOver.hidden = false;
+    rulesOver = null;
+  }
+  $('rules-close').addEventListener('click', closeRules);
+  window.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeRules(); });
+
   function backToStart() {
     counting = null;
     scored = null;
     mode = 'start';
     resultCard.hidden = true;
     claimCard.hidden = true;
+    rulesCard.hidden = true;
+    rulesOver = null;
     startCard.hidden = false;
     $('start-course').textContent = 'Course ' + courseNo;
     startDemo();
@@ -1506,9 +1542,12 @@
 
   // A link that leaves the game: a website follows it; inside the app the
   // app is asked to open it in the phone's browser, so the game stays put.
+  // The Official Rules are in the page where it has a prize, and open there.
   document.addEventListener('click', function (e) {
-    var link = e.target && e.target.closest ? e.target.closest('a[data-outside]') : null;
-    if (link && tellApp({ type: 'open', url: link.href })) e.preventDefault();
+    var link = e.target && e.target.closest ? e.target.closest('a[data-outside], a[data-rules]') : null;
+    if (!link) return;
+    if (link.hasAttribute('data-rules') && rulesInside) { e.preventDefault(); openRules(); return; }
+    if (link.hasAttribute('data-outside') && tellApp({ type: 'open', url: link.href })) e.preventDefault();
   });
 
   function start() {
